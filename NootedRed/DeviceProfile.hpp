@@ -150,6 +150,28 @@ public:
     // keyed by binary identity, not by this range.
     static const Profile* forDevice(UInt16 deviceID, const PenguinWizardry::KernelVersion& version);
 
+    // Refines the active APU family after RMMIO hardware revision registers are available (e.g. distinguishing
+    // Raven2 from Picasso on 0x15D8, or RenoirE from Renoir on 0x1636).
+    static void refine(UInt16 devRevision, UInt8 pciRevision);
+
+    // Returns the active APU family, incorporating any refinement from refine().
+    static ApuFamily activeFamily();
+
+    static constexpr bool isRenoirFamily(const ApuFamily family)
+    {
+        return family == kRenoir || family == kRenoirE || family == kGreenSardine || family == kCezanne
+               || family == kBarcelo;
+    }
+
+    static bool isRenoirFamily() { return isRenoirFamily(activeFamily()); }
+    static bool isRenoirE() { return activeFamily() == kRenoirE; }
+    static bool isRaven2() { return activeFamily() == kRaven2; }
+    static bool isPicassoOrRaven2()
+    {
+        const auto family = activeFamily();
+        return family == kPicasso || family == kRaven2;
+    }
+
     static const char* familyName(ApuFamily family);
 
     static const char* levelName(SupportLevel level);

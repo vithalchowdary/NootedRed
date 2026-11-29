@@ -194,7 +194,30 @@ namespace
     static_assert(mediaDisabled(kFallbackProfile.media), "The fallback profile must not enable any media engine");
     static_assert(unifiedMemoryOnRenoirFamily(), "Unified memory is limited to the Renoir family profiles");
 
+    DeviceProfile::ApuFamily gRefinedFamily{DeviceProfile::kUnknown};
+
 }    // namespace
+
+void DeviceProfile::refine(const UInt16 devRevision, const UInt8 pciRevision)
+{
+    const auto* const profile = current();
+    auto              family  = profile->family;
+    if (profile->deviceID == 0x15D8) {
+        family = devRevision >= 0x8 ? kRaven2 : kPicasso;
+    }
+    else if (profile->deviceID == 0x1636 && devRevision == 0 && pciRevision >= 0x80 && pciRevision <= 0x84) {
+        family = kRenoirE;
+    }
+    __atomic_store_n(&gRefinedFamily, family, __ATOMIC_RELEASE);
+    NRed::singleton().setProp32("NRedCompatFamily", family);
+}
+
+DeviceProfile::ApuFamily DeviceProfile::activeFamily()
+{
+    const auto refined = __atomic_load_n(&gRefinedFamily, __ATOMIC_ACQUIRE);
+    if (refined != kUnknown) { return refined; }
+    return current()->family;
+}
 
 const DeviceProfile::Profile* DeviceProfile::current()
 {

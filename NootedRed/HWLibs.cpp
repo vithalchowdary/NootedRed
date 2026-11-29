@@ -22,6 +22,7 @@
 
 #include "GoldenSettings.hpp"
 #include <ASICCaps.hpp>
+#include <DeviceProfile.hpp>
 #include <GPUDriversAMD/CAIL/ASICCaps.hpp>
 #include <GPUDriversAMD/CAIL/DevCaps.hpp>
 #include <GPUDriversAMD/CAIL/DeviceType.hpp>
@@ -665,7 +666,7 @@ void X5000HWLibs::processKext(KernelPatcher& patcher, const size_t id, const mac
              this->orgGetIpFw},
             {"_psp_bootloader_is_sos_running_3_1", pspIsSosRunning, kPspBootloaderIsSosRunning31Pattern},
             {"_psp_security_feature_caps_set_3_1",
-             NRed::singleton().getAttributes().isRenoir() ? pspSecurityFeatureCapsSet12 : pspSecurityFeatureCapsSet10,
+             DeviceProfile::isRenoirFamily() ? pspSecurityFeatureCapsSet12 : pspSecurityFeatureCapsSet10,
              currentKernelVersion() >= MACOS_13 ? kPspSecurityFeatureCapsSet31Pattern13 :
                                                   kPspSecurityFeatureCapsSet31Pattern},
         };
@@ -769,7 +770,7 @@ void X5000HWLibs::processKext(KernelPatcher& patcher, const size_t id, const mac
     }
 
     const auto targetDeviceId =
-        NRed::singleton().getAttributes().isRenoir() ? 0x1636U : NRed::singleton().getDeviceID();
+        DeviceProfile::isRenoirFamily() ? 0x1636U : NRed::singleton().getDeviceID();
     for (; orgCapsInitTable->deviceId != 0xFFFFFFFF; orgCapsInitTable++) {
         if (orgCapsInitTable->familyId == AMD_FAMILY_RAVEN && orgCapsInitTable->deviceId == targetDeviceId) {
             orgCapsInitTable->deviceId = NRed::singleton().getDeviceID();
@@ -777,9 +778,9 @@ void X5000HWLibs::processKext(KernelPatcher& patcher, const size_t id, const mac
             orgCapsInitTable->extRevision =
                 static_cast<UInt64>(NRed::singleton().getEnumRevision()) + NRed::singleton().getDevRevision();
             orgCapsInitTable->pciRevision = NRed::singleton().getPciRevision();
-            orgCapsInitTable->ddiCaps     = NRed::singleton().getAttributes().isRenoirE() ? ddiCapsRenoirE :
-                                            NRed::singleton().getAttributes().isRenoir()  ? ddiCapsRenoir :
-                                                                                            ddiCapsRaven;
+            orgCapsInitTable->ddiCaps     = DeviceProfile::isRenoirE()      ? ddiCapsRenoirE :
+                                            DeviceProfile::isRenoirFamily() ? ddiCapsRenoir :
+                                                                              ddiCapsRaven;
             *orgCapsTable                 = {
                 .familyId = AMD_FAMILY_RAVEN,
                 .deviceId = NRed::singleton().getDeviceID(),
@@ -803,9 +804,9 @@ void X5000HWLibs::processKext(KernelPatcher& patcher, const size_t id, const mac
             orgDevCapTable->enumRevision = DEVICE_CAP_ENTRY_REV_DONT_CARE;
 
             orgDevCapTable->asicGoldenSettings->goldenSettings =
-                NRed::singleton().getAttributes().isRaven2() ? goldenSettingsRaven2 :
-                NRed::singleton().getAttributes().isRenoir() ? goldenSettingsRenoir :
-                                                               goldenSettingsRaven;
+                DeviceProfile::isRaven2()       ? goldenSettingsRaven2 :
+                DeviceProfile::isRenoirFamily() ? goldenSettingsRenoir :
+                                                  goldenSettingsRaven;
 
             break;
         }
@@ -816,7 +817,7 @@ void X5000HWLibs::processKext(KernelPatcher& patcher, const size_t id, const mac
 
     // TODO: Replace this hack with a simple hook.
     if (currentKernelVersion() <= MACOS_10_15_X) {
-        if (NRed::singleton().getAttributes().isRenoir()) {
+        if (DeviceProfile::isRenoirFamily()) {
             const PenguinWizardry::MaskedLookupPatch patches[] = {
                 {&kextRadeonX5000HWLibs, kPspSwInit1Original1015, kPspSwInit1Patched1015, 1},
                 {&kextRadeonX5000HWLibs, kPspSwInit2Original1015, kPspSwInit2OriginalMask1015, kPspSwInit2Patched1015,
@@ -1211,7 +1212,7 @@ static inline void setGCFWData(void* const ctx, GCFirmwareInfo* const fwData, co
 // TODO: Replace this with `gc_read_config_setting_uint32` on `AsicRevForRlcFw`.
 static bool isA0()
 {
-    return !NRed::singleton().getAttributes().isPicasso()
+    return !DeviceProfile::isPicassoOrRaven2()
            || ((NRed::singleton().getPciRevision() >= 0xC8 && NRed::singleton().getPciRevision() <= 0xCF)
                || (NRed::singleton().getPciRevision() >= 0xD8 && NRed::singleton().getPciRevision() <= 0xDF));
 }
