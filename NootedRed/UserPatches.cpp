@@ -23,8 +23,10 @@
 #include <Headers/kern_api.hpp>
 #include <Headers/kern_mach.hpp>
 #include <Headers/kern_util.hpp>
+#include <BootConfig.hpp>
 #include <DeviceProfile.hpp>
 #include <GLResourceBudgetPatch.hpp>
+#include <Kexts.hpp>
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <UserPatches.hpp>
@@ -46,35 +48,6 @@ static UserPatches moduleInstance;
 namespace
 {
 
-    const char* const kBootArgNoGLFix          = "-NRedNoGLFix";
-    const char* const kBootArgGLFixOff         = "-NRedGLFixOff";
-    const char* const kBootArgGLFixResolve     = "-NRedGLFixResolve";
-    const char* const kBootArgGLFixResolveOnly = "-NRedGLFixResolveOnly";
-    const char* const kBootArgGLFixResolveOff  = "-NRedGLFixResolveOff";
-    const char* const kBootArgGLFixNoResolve   = "-NRedGLFixNoResolve";
-    const char* const kBootArgNoVDA            = "-NRedNoVDA";
-    const char* const kBootArgNoHEVC           = "-NRedNoHEVC";
-
-    // The patch bytes and page images below are specific to one driver build, and the native backend hooks
-    // code signing page validation. Enabled by default; pass -NRedNoGLFix to opt out.
-    constexpr bool kGLFixDefaultEnabled = true;
-
-    // Arbitrary non-zero section id for `UserPatcher::BinaryModPatch`; Lilu's ABI treats zero as disabled.
-    constexpr UInt32 kLiluPatchSection = 1;
-
-    // Exact patches for
-    // `/System/Library/Extensions/AMDRadeonX5000GLDriver.bundle/Contents/MacOS/AMDRadeonX5000GLDriver`.
-    //
-    // TODO: Populate this table from analysis/gl-hwinfo.md, or call `UserPatches::singleton().registerGLDriverFix`
-    // with a table in `NRed::init`.  Each entry needs:
-    //  - `find`/`replace`/`size`: the bytes to replace (both backends),
-    //  - `skip`/`count`: which occurrences to replace; `count` must be non-zero (both backends),
-    //  - `segment`: the Mach segment/section holding the patch (Lilu backend only, `SegmentTextText` for `__text`),
-    //  - `page`: the exact 4 KiB file page containing the first `find` (native backend only, macOS 11 and newer).
-    //
-    // A page image can be extracted with, for example:
-    //  - `dd if="$kGLDriverPath" of=page.bin bs=4096 skip=$((0xdf000 / 0x1000)) count=1` and then `xxd -i page.bin`.
-    //
     // Common GL Driver patch patterns (shared across macOS 14, 15, 26)
     // A1: `_gfx9_HwInfoInitData` hardcodes four shader engines in the Vega10 branch. Renoir has one
     // shader engine, so `rec+0x64 = rec+0x60 * rec+0x78 * rec+0x80` becomes 32 instead of 8 compute
@@ -381,18 +354,11 @@ UserPatches& UserPatches::singleton() { return moduleInstance; }
 
 void UserPatches::init()
 {
-    this->enabled = kGLFixDefaultEnabled;
-    if (checkKernelArgument(kBootArgNoGLFix) || checkKernelArgument(kBootArgGLFixOff)) {
-        this->enabled = false;
-    }
-
-    // The resolver is a GL-only fallback: it must never be active when the GL fix itself is off.
-    this->resolverOnly    = this->enabled && checkKernelArgument(kBootArgGLFixResolveOnly);
-    this->resolverEnabled = this->enabled
-                            && !checkKernelArgument(kBootArgGLFixResolveOff)
-                            && !checkKernelArgument(kBootArgGLFixNoResolve);
-
-    this->vdaEnabled = !checkKernelArgument(kBootArgNoVDA);
+    const auto& cfg       = BootConfig::current();
+    this->enabled         = cfg.glFix;
+    this->resolverOnly    = cfg.glFixResolveOnly;
+    this->resolverEnabled = cfg.glFixResolve;
+    this->vdaEnabled      = cfg.vda;
 
     if (!this->enabled && !this->vdaEnabled && !X5000Memory::requested()) {
         DBGLOG("UserPatch", "User-space driver patches are disabled");
@@ -401,6 +367,10 @@ void UserPatches::init()
 
     if (this->cacheLock == nullptr) {
         this->cacheLock = IOSimpleLockAlloc();
+    }
+
+    if (currentKernelVersion() >= MACOS_11) {
+        lilu.onKextLoadForce(&kextApfs);
     }
 
     if (this->enabled) {
@@ -431,28 +401,6 @@ void UserPatches::init()
         this->gvaSignatureApplied = 0;
         SYSLOG("UserPatch", "Enabling user-space VDA driver patches with dynamic Resolver fallback");
     }
-}
-
-auto UserPatches::currentApuMask() const -> ApuMask
-{
-    const auto& attributes = NRed::singleton().getAttributes();
-
-    UInt8 mask = 0;
-    if (attributes.isRaven2()) { mask |= kApuRaven2; }
-    if (attributes.isPicasso()) { mask |= kApuPicasso; }
-    if (attributes.isRenoir()) { mask |= kApuRenoir; }
-    if (attributes.isRenoirE()) { mask |= kApuRenoirE; }
-    if (attributes.isGreenSardine()) { mask |= kApuGreenSardine; }
-
-    // NRed leaves the attributes empty for the base Raven (0x15DD); model that explicitly.  A zero
-    // device ID means NRed has not populated its device information yet, so return an unknown mask and
-    // let the selector use the generic fallback rather than guessing a family.
-    if (mask == 0) {
-        if (NRed::singleton().getDeviceID() == 0x15DD) { mask = kApuRaven; }
-        else if (NRed::singleton().getDeviceID() == 0) { return static_cast<ApuMask>(0); }
-    }
-
-    return static_cast<ApuMask>(mask);
 }
 
 void UserPatches::selectPatchSet()
@@ -631,7 +579,7 @@ void UserPatches::applyUnifiedMemorySites(const VnodeKind vnodeKind, const UInt6
 void UserPatches::recordCachedSite(const VnodeKind vnodeKind, const UInt64 pageOffset, const size_t inPageOffset,
                                    const UInt8* const find, const UInt8* const replace, const size_t size)
 {
-    if (vnodeKind == kVnodeNone || find == nullptr || replace == nullptr || size == 0 || size > 0xFF ||
+    if (vnodeKind == kVnodeNone || find == nullptr || replace == nullptr || size == 0 || size > kMaxCachedPatchSize ||
         inPageOffset + size > kPageSize) {
         return;
     }
@@ -649,14 +597,13 @@ void UserPatches::recordCachedSite(const VnodeKind vnodeKind, const UInt64 pageO
     }
 
     if (count < kMaxCachedSites) {
-        this->cachedSites[count] = {
-            pageOffset,
-            find,
-            replace,
-            static_cast<UInt16>(inPageOffset),
-            static_cast<UInt8>(size),
-            vnodeKind,
-        };
+        auto& entry        = this->cachedSites[count];
+        entry.pageOffset   = pageOffset;
+        entry.inPageOffset = static_cast<UInt16>(inPageOffset);
+        entry.size         = static_cast<UInt8>(size);
+        entry.vnodeKind    = vnodeKind;
+        memcpy(entry.find, find, size);
+        memcpy(entry.replace, replace, size);
         __atomic_store_n(&this->cachedSiteCount, static_cast<SInt32>(count + 1), __ATOMIC_RELEASE);
     } else {
         SYSLOG("UserPatch", "Resolver: cached patch site table full (%zu)", kMaxCachedSites);
@@ -923,11 +870,10 @@ void UserPatches::patchSignaturePage(const void* const data, const UInt64 pageOf
         return;
     }
 
-    const bool isGLDriver    = (strstr(vnodeName, "AMDRadeonX5000GLDriver") != nullptr);
+    const bool isGLDriver    = (strcmp(vnodeName, "AMDRadeonX5000GLDriver") == 0);
     const bool isVADriver    = (strstr(vnodeName, "AMDRadeonVADriver") != nullptr);
     const bool isAppleGVA    = (strstr(vnodeName, "AppleGVA") != nullptr);
-    const bool isSharedCache = (strstr(vnodeName, "dyld_shared_cache") != nullptr) ||
-                               (strstr(vnodeName, "dyld") != nullptr);
+    const bool isSharedCache = (strstr(vnodeName, "dyld_shared_cache") != nullptr);
     vnode_putname(vnodeName);
 
     VnodeKind vnodeKind = kVnodeNone;
@@ -1152,15 +1098,109 @@ void UserPatches::patchSignaturePage(const void* const data, const UInt64 pageOf
     }
 }
 
+void UserPatches::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_address_t slide, const size_t size)
+{
+    if (id != kextApfs.loadIndex || this->orgApfsVnopVerify != 0 || currentKernelVersion() < MACOS_11) { return; }
+    if (!this->enabled && !X5000Memory::requested()) { return; }
+
+    KernelPatcher::RouteRequest verifyRequest{"_apfs_vnop_verify", wrapApfsVnopVerify, this->orgApfsVnopVerify};
+    if (!patcher.routeMultipleLong(id, &verifyRequest, 1, slide, size)) {
+        patcher.clearError();
+        SYSLOG("UserPatch", "Failed to route _apfs_vnop_verify (non-fatal)");
+        return;
+    }
+    SYSLOG("UserPatch", "Installed APFS vnop_verify restore hook for AMDRadeonX5000GLDriver");
+}
+
+int UserPatches::wrapApfsVnopVerify(void* const raw)
+{
+    struct FileVerifyArguments
+    {
+        void*         descriptor;
+        vnode_t       vnode;
+        off_t         offset;
+        const void*   data;
+        size_t        size;
+        size_t*       blockSize;
+        void**        context;
+        UInt32        flags;
+        vfs_context_t vfsContext;
+    };
+    static_assert(sizeof(FileVerifyArguments) == 72);
+    static_assert(offsetof(FileVerifyArguments, data) == 24);
+    using FilesystemVerifier = int (*)(void*);
+
+    auto& self = singleton();
+    const auto callOriginal = [&](void* const arg) -> int {
+        return reinterpret_cast<FilesystemVerifier>(self.orgApfsVnopVerify)(arg);
+    };
+
+    if (raw == nullptr || !self.nativeBackendReady) { return callOriginal(raw); }
+
+    FileVerifyArguments arguments;
+    memcpy(&arguments, raw, sizeof(arguments));
+
+    if (arguments.vnode == nullptr || arguments.data == nullptr || (arguments.flags != 0 && arguments.flags != 2)
+        || arguments.size < kPageSize || arguments.offset < 0
+        || (static_cast<UInt64>(arguments.offset) & (kPageSize - 1)) != 0)
+    {
+        return callOriginal(raw);
+    }
+
+    const size_t count = static_cast<size_t>(__atomic_load_n(&self.cachedSiteCount, __ATOMIC_ACQUIRE));
+    if (count == 0) { return callOriginal(raw); }
+
+    const char* const vnodeName = vnode_getname(arguments.vnode);
+    if (vnodeName == nullptr) { return callOriginal(raw); }
+    const bool isGLDriver = (strcmp(vnodeName, "AMDRadeonX5000GLDriver") == 0);
+    vnode_putname(vnodeName);
+    if (!isGLDriver) { return callOriginal(raw); }
+
+    const UInt64 rangeStart = static_cast<UInt64>(arguments.offset);
+    const UInt64 rangeEnd   = rangeStart + arguments.size;
+    if (rangeEnd < rangeStart) { return callOriginal(raw); }
+
+    const auto* const bytes = static_cast<const UInt8*>(arguments.data);
+    UInt8*            copy  = nullptr;
+
+    for (size_t i = 0; i < count; ++i) {
+        const auto& site = self.cachedSites[i];
+        if (site.vnodeKind != kVnodeGLDriver || site.size == 0 || site.size > kMaxCachedPatchSize) { continue; }
+        if (site.pageOffset < rangeStart || site.pageOffset >= rangeEnd) { continue; }
+
+        const size_t pageRel = static_cast<size_t>(site.pageOffset - rangeStart);
+        if (pageRel + static_cast<size_t>(site.inPageOffset) + site.size > arguments.size) { continue; }
+
+        const size_t off = pageRel + static_cast<size_t>(site.inPageOffset);
+        if (memcmp(bytes + off, site.replace, site.size) != 0) { continue; }
+
+        if (copy == nullptr) {
+            copy = static_cast<UInt8*>(IOMalloc(arguments.size));
+            if (copy == nullptr) { return callOriginal(raw); }
+            memcpy(copy, bytes, arguments.size);
+        }
+        memcpy(copy + off, site.find, site.size);
+    }
+
+    if (copy == nullptr) { return callOriginal(raw); }
+
+    auto* const dataPtr = static_cast<UInt8*>(raw) + offsetof(FileVerifyArguments, data);
+    memcpy(dataPtr, &copy, sizeof(copy));
+    const int result = callOriginal(raw);
+    memcpy(dataPtr, &arguments.data, sizeof(arguments.data));
+    IOFree(copy, arguments.size);
+    return result;
+}
+
 void UserPatches::wrapCsValidatePage(void* const vnode, void* const pager, const UInt64 pageOffset,
                                      const void* const data, int* const validated, int* const tainted, int* const nx)
 {
     FunctionCast(wrapCsValidatePage, singleton().orgCsValidatePage)(vnode, pager, pageOffset, data, validated, tainted,
                                                                     nx);
 
-    if (validated == nullptr || *validated == 0) { return; }
-    if (VDA::singleton().isVcn1DecodeRequested() &&
-        (tainted == nullptr || *tainted != 0 || nx == nullptr || *nx != 0)) { return; }
+    if (validated == nullptr || (*validated != 1 && *validated != 0xF)) { return; }
+    if (tainted == nullptr || *tainted != 0 || nx == nullptr || *nx != 0) { return; }
+    if ((pageOffset & (kPageSize - 1)) != 0 || data == nullptr) { return; }
     singleton().patchSignaturePage(data, pageOffset, vnode);
 }
 
@@ -1170,8 +1210,8 @@ boolean_t UserPatches::wrapCsValidateRange(void* const vnode, void* const pager,
     const auto result = FunctionCast(wrapCsValidateRange, singleton().orgCsValidateRange)(vnode, pager, pageOffset,
                                                                                           data, dataSize, tainted);
 
-    if (result == 0 || data == nullptr) { return result; }
-    if (VDA::singleton().isVcn1DecodeRequested() && (tainted == nullptr || *tainted != 0)) { return result; }
+    if (result == 0 || data == nullptr || tainted == nullptr || *tainted != 0) { return result; }
+    if ((pageOffset & (kPageSize - 1)) != 0 || dataSize < kPageSize) { return result; }
 
     const auto* const bytes = static_cast<const UInt8*>(data);
     for (size_t offset = 0; offset + kPageSize <= dataSize; offset += kPageSize) {

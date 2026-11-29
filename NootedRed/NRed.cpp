@@ -23,6 +23,7 @@
 #include <AGDP.hpp>
 #include <AppleGFXHDA.hpp>
 #include <Backlight.hpp>
+#include <BootConfig.hpp>
 #include <DebugEnabler.hpp>
 #include <DeviceProfile.hpp>
 #include <DriverInjector.hpp>
@@ -70,9 +71,11 @@ void NRed::init()
     SYSLOG("NRed", "| Change the world for the better.                                |");
     SYSLOG("NRed", "|-----------------------------------------------------------------|");
 
+    BootConfig::init();
+
     Backlight::singleton().init();
 
-    this->forceVDA = checkKernelArgument("-NRedForceVDA");
+    this->forceVDA = BootConfig::current().forceVDA;
 
     X5000Memory::init();
     UserPatches::singleton().init();
@@ -111,6 +114,7 @@ void NRed::init()
             X5000Memory::processKext(patcher, id, slide, size);
             X5000::singleton().processKext(patcher, id, slide, size);
             VCNBridge::singleton().processKext(patcher, id, slide, size);
+            UserPatches::singleton().processKext(patcher, id, slide, size);
         },
         nullptr);
 }
@@ -131,19 +135,14 @@ void NRed::hwLateInit()
     this->devRevision = (this->readReg32(NBIO_BASE_2 + RCC_DEV0_EPF0_STRAP0) & RCC_DEV0_EPF0_STRAP0_ATI_REV_ID_MASK)
                         >> RCC_DEV0_EPF0_STRAP0_ATI_REV_ID_SHIFT;
 
-    if (this->attributes.isRenoir()) {
-        if (!this->attributes.isGreenSardine() && this->devRevision == 0 && this->pciRevision >= 0x80
-            && this->pciRevision <= 0x84)
-        {
-            this->attributes.setRenoirE();
-        }
-    }
-    else {
-        if (this->devRevision >= 0x8) {
-            this->attributes.setRaven2();
+    DeviceProfile::refine(this->devRevision, this->pciRevision);
+    const auto family = DeviceProfile::activeFamily();
+
+    if (!DeviceProfile::isRenoirFamily(family)) {
+        if (family == DeviceProfile::kRaven2) {
             this->enumRevision = 0x79;
         }
-        else if (this->attributes.isPicasso()) {
+        else if (family == DeviceProfile::kPicasso) {
             this->enumRevision = 0x41;
         }
         else if (this->devRevision == 1) {
@@ -158,10 +157,7 @@ void NRed::hwLateInit()
     DBGLOG("NRed", "pciRevision = 0x%X", this->pciRevision);
     DBGLOG("NRed", "fbOffset = 0x%llX", this->fbOffset);
     DBGLOG("NRed", "devRevision = 0x%X", this->devRevision);
-    DBGLOG("NRed", "isPicasso = %s", this->attributes.isPicasso() ? "true" : "false");
-    DBGLOG("NRed", "isRaven2 = %s", this->attributes.isRaven2() ? "true" : "false");
-    DBGLOG("NRed", "isRenoir = %s", this->attributes.isRenoir() ? "true" : "false");
-    DBGLOG("NRed", "isGreenSardine = %s", this->attributes.isGreenSardine() ? "true" : "false");
+    DBGLOG("NRed", "family = %s", DeviceProfile::familyName(family));
     DBGLOG("NRed", "enumRevision = 0x%X", this->enumRevision);
 }
 
@@ -187,27 +183,14 @@ void NRed::processPatcher(KernelPatcher& patcher)
     this->iGPU->setProperty("hda-gfx", hdaGfxBytes, sizeof(hdaGfxBytes));
 
     this->deviceID = static_cast<UInt16>(WIOKit::readPCIConfigValue(this->iGPU, WIOKit::kIOPCIConfigDeviceID));
-    // Legacy attribute mapping kept for the existing hardware paths (X5000/HWLibs).  The compatibility
-    // layer's source of truth for family and capability is DeviceProfile, which distinguishes Cezanne and
-    // Barcelo explicitly (see docs/Compatibility-Architecture.md).
+    const auto* const profile = DeviceProfile::forDevice(this->deviceID);
+    PANIC_COND(profile == nullptr, "NRed", "Unknown device ID: 0x%X", this->deviceID);
     switch (this->deviceID) {
-        case 0x15D8: {
-            this->attributes.setPicasso();
-        } break;
-        case 0x15DD: {
-        } break;
         case 0x164C:
-        case 0x1636: {
-            this->attributes.setRenoir();
-            this->enumRevision = 0x91;
-        } break;
+        case 0x1636: this->enumRevision = 0x91; break;
         case 0x15E7:
-        case 0x1638: {
-            this->attributes.setRenoir();
-            this->attributes.setGreenSardine();
-            this->enumRevision = 0xA1;
-        } break;
-        default: PANIC("NRed", "Unknown device ID: 0x%X", this->deviceID);
+        case 0x1638: this->enumRevision = 0xA1; break;
+        default: break;
     }
     this->pciRevision = static_cast<UInt8>(WIOKit::readPCIConfigValue(this->iGPU, WIOKit::kIOPCIConfigRevisionID));
 

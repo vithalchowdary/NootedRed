@@ -38,6 +38,7 @@ static const char* pathMCCSControl = "/System/Library/Extensions/AppleMCCSContro
 static const char* pathAGDP        = "/System/Library/Extensions/AppleGraphicsControl.kext/Contents/PlugIns/"
                                      "AppleGraphicsDevicePolicy.kext/Contents/MacOS/AppleGraphicsDevicePolicy";
 static const char* pathAppleGFXHDA = "/System/Library/Extensions/AppleGFXHDA.kext/Contents/MacOS/AppleGFXHDA";
+static const char* pathApfs        = "/System/Library/Extensions/apfs.kext/Contents/MacOS/apfs";
 
 KernelPatcher::KextInfo kextRadeonX6000Framebuffer{
     "com.apple.kext.AMDRadeonX6000Framebuffer", &pathRadeonX6000Framebuffer, 1, {true}, {},
@@ -75,4 +76,8 @@ KernelPatcher::KextInfo kextAGDP{
 
 KernelPatcher::KextInfo kextAppleGFXHDA{
     "com.apple.driver.AppleGFXHDA", &pathAppleGFXHDA, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
+};
+
+KernelPatcher::KextInfo kextApfs{
+    "com.apple.filesystems.apfs", &pathApfs, 1, {true}, {}, KernelPatcher::KextInfo::Unloaded,
 };
