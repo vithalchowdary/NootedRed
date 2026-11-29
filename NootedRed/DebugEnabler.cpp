@@ -26,6 +26,7 @@
 #include <Headers/kern_util.hpp>
 #include <IOKit/IOLib.h>
 #include <Kexts.hpp>
+#include <BootConfig.hpp>
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <PenguinWizardry/PatcherPlus.hpp>
@@ -128,7 +129,7 @@ void DebugEnabler::processX6000FB(KernelPatcher& patcher, const size_t id, const
     PANIC_COND(!PenguinWizardry::PatternRouteRequest::routeAll(patcher, id, requests, slide, size), "DebugEnabler",
                "Failed to route X6000FB debug symbols");
 
-    if (checkKernelArgument("-NRedDelayPanic")) {
+    if (BootConfig::current().delayPanic) {
         PenguinWizardry::PatternRouteRequest request{"__ZN34AMDRadeonX6000_AmdRadeonController10doGPUPanicEPKcz",
                                                      doGPUPanic};
         PANIC_COND(!request.route(patcher, id, slide, size), "DebugEnabler", "Failed to route doGPUPanic");
@@ -155,7 +156,7 @@ void DebugEnabler::processX6000FB(KernelPatcher& patcher, const size_t id, const
     memset(logEnableMaskMinors, 0xFF, 0x80);
     MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
 
-    if (checkKernelArgument("-NRedDebugUltra")) {
+    if (BootConfig::current().debugUltra) {
         // Enable all Display Core logs
         if (currentKernelVersion() <= MACOS_10_15_X) {
             const PenguinWizardry::MaskedLookupPatch patch{&kextRadeonX6000Framebuffer,
@@ -248,7 +249,7 @@ bool DebugEnabler::wrapInitWithPciInfo(void* self, void* pciDevice)
 {
     const auto ret      = FunctionCast(wrapInitWithPciInfo, singleton().orgInitWithPciInfo)(self, pciDevice);
     auto       logTypes = 0xFFFFFFFFFFFFFFFFULL;
-    if (!checkKernelArgument("-NRedCursorDebug")) { logTypes &= ~(1ULL << 10); }
+    if (!BootConfig::current().cursorDebug) { logTypes &= ~(1ULL << 10); }
     getMember<UInt64>(self, 0x28) = logTypes;    // Enable all log types
     getMember<UInt32>(self, 0x30) = 0xFF;        // Enable all log severities
     return ret;

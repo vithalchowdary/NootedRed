@@ -23,6 +23,7 @@
 #include <DriverInjector.hpp>
 #include <Headers/kern_patcher.hpp>
 #include <Headers/kern_util.hpp>
+#include <BootConfig.hpp>
 #include <NRed.hpp>
 #include <VDA.hpp>
 #include <libkern/OSTypes.h>
@@ -151,7 +152,7 @@ bool DriverInjector::wrapAddDrivers(void* const self, OSArray* const array, cons
         auto* bundleIdentifier = OSDynamicCast(OSString, dict->getObject("CFBundleIdentifier"));
         if (bundleIdentifier == nullptr || bundleIdentifier->getLength() == 0) { continue; }
 
-        const auto toInjectCount = checkKernelArgument("-NRedNoAccel") ? 2 : arrsize(singleton().drivers);
+        const auto toInjectCount = BootConfig::current().noAccel ? 2 : arrsize(singleton().drivers);
         for (size_t identifierIndex = 0; identifierIndex < toInjectCount; identifierIndex += 1) {
             auto& driver = singleton().drivers[identifierIndex];
 

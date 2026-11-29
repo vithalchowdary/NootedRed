@@ -29,6 +29,7 @@
 #include <IOKit/pci/IOPCIDevice.h>
 #include <sys/proc.h>
 #include <Kexts.hpp>
+#include <BootConfig.hpp>
 #include <NRed.hpp>
 #include <UserPatches.hpp>
 #include <VCNBridge.hpp>
@@ -304,7 +305,7 @@ VCNBridge& VCNBridge::singleton() { return moduleInstance; }
 
 void VCNBridge::init()
 {
-    this->requested = !checkKernelArgument(kBootArgNoVDA);
+    this->requested = BootConfig::current().vda;
 
     if (!this->requested) {
         DBGLOG("VCN", "VCN bridge is disabled by -NRedNoVDA");
@@ -1572,7 +1573,7 @@ void VCNBridge::processKext(KernelPatcher& patcher, const size_t id, const mach_
         // All symbols are verified present across macOS 13-26; use graceful fallback on any missing symbol.
         resolve(patcher, id, "__ZN30AMDRadeonX6000_AMDVCN2HWEngine15releaseHardwareE21eAMDAccelVideoChannel",
                 this->vcnReleaseHardware, slide, size);
-        if (checkKernelArgument(kBootArgNoVCNMinOn)) {
+        if (!BootConfig::current().vcnMinOn) {
             NRed::singleton().setProp32("NRedVCNMinOn", 0);
         }
         else {

@@ -8,6 +8,7 @@
 #include <GPUDriversAMD/RavenIPOffset.hpp>
 #include <Headers/kern_util.hpp>
 #include <IOKit/IOService.h>
+#include <BootConfig.hpp>
 #include <NRed.hpp>
 #include <NRedAudio.hpp>
 #include <kern/clock.h>
@@ -425,7 +426,7 @@ void NRedAudio::probeTopology()
 {
     const auto& nred  = NRed::singleton();
     const auto  blk   = resolveDcnIpBlock();
-    const bool  debug = checkKernelArgument("-NRedDebug");
+    const bool  debug = BootConfig::current().debug;
 
     nred.setProp32("NRedAudioDcnGen", static_cast<UInt32>(blk.gen));
     if (!debug) { return; }

@@ -23,6 +23,8 @@
 #include "AmdAtomPspDirectoryDummy.hpp"
 #include "AmdAtomVramInfoIGP.hpp"
 #include <ASICCaps.hpp>
+#include <BootConfig.hpp>
+#include <DeviceProfile.hpp>
 #include <GPUDriversAMD/ATOMBIOS.hpp>
 #include <GPUDriversAMD/CAIL/ASICCaps.hpp>
 #include <GPUDriversAMD/FB/AmdAsicInfo.hpp>
@@ -254,12 +256,12 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     PANIC_COND(MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS, "X6000FB",
                "Failed to enable kernel writing");
     getMember<decltype(getGpuBrandingNameListRenoir)*>(orgAmdAsicInfoNavi10VT, 0x228) =
-        NRed::singleton().getAttributes().isRenoir()  ? getGpuBrandingNameListRenoir :
-        NRed::singleton().getAttributes().isPicasso() ? getGpuBrandingNameListPicasso :
-                                                        getGpuBrandingNameListRaven;
+        DeviceProfile::isRenoirFamily()    ? getGpuBrandingNameListRenoir :
+        DeviceProfile::isPicassoOrRaven2() ? getGpuBrandingNameListPicasso :
+                                             getGpuBrandingNameListRaven;
     MachInfo::setKernelWriting(false, KernelPatcher::kernelWriteLock);
 
-    if (checkKernelArgument("-NRedDPDelay")) {
+    if (BootConfig::current().dpDelay) {
         if (currentKernelVersion() >= MACOS_14_4) {
             PenguinWizardry::PatternRouteRequest request{"_dp_receiver_power_ctrl", wrapDpReceiverPowerCtrl,
                                                          this->orgDpReceiverPowerCtrl, kDpReceiverPowerCtrlPattern1404};
@@ -283,7 +285,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
                                             this->orgControllerPowerUp};
         PANIC_COND(!patcher.routeMultiple(id, &request, 1, slide, size), "X6000FB", "Failed to route powerUp");
 
-        if (checkKernelArgument("-NRedOLED")) {
+        if (BootConfig::current().oled) {
             this->oledEnabled = true;
             if (this->fbPowerLock == nullptr) { this->fbPowerLock = IOLockAlloc(); }
             KernelPatcher::RouteRequest fbPowerRequest{
@@ -295,7 +297,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
             }
         }
 
-        this->vrrEnabled = !checkKernelArgument("-NRedNoVRR");
+        this->vrrEnabled = BootConfig::current().vrr;
 
         KernelPatcher::RouteRequest displayPipeFixes[] = {
             {"__ZN35AMDRadeonX6000_AmdRadeonFramebuffer12getAttributeEjPm", wrapFbGetAttribute,
@@ -401,7 +403,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
         if (currentKernelVersion() <= MACOS_12_X) {
             PenguinWizardry::PatternRouteRequest getTriageHardwareDataRequest{
                 "__ZN38AMDRadeonX6000_AmdRadeonControllerNavi21getTriageHardwareDataEjP12_AMD_TRIAGE_",
-                NRed::singleton().getAttributes().isRenoir() ? getTriageHardwareDataRN : getTriageHardwareDataRV};
+                DeviceProfile::isRenoirFamily() ? getTriageHardwareDataRN : getTriageHardwareDataRV};
             PANIC_COND(!getTriageHardwareDataRequest.route(patcher, id, slide, size), "X6000FB",
                        "Failed to route getTriageHardwareData");
         }
@@ -413,7 +415,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
                    "Failed to route createRegisterAccess");
     }
 
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (DeviceProfile::isRenoirFamily()) {
         PenguinWizardry::PatternRouteRequest request{"_IH_4_0_IVRing_InitHardware", wrapIH40IVRingInitHardware,
                                                      this->orgIH40IVRingInitHardware, kIH40IVRingInitHardwarePattern,
                                                      kIH40IVRingInitHardwarePatternMask};
@@ -438,7 +440,7 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
                                                    kPopulateDeviceInfoMask,     1};
     PANIC_COND(!patch.apply(patcher, slide, size), "X6000FB", "Failed to apply populateDeviceInfo patch");
 
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (DeviceProfile::isRenoirFamily()) {
         const PenguinWizardry::MaskedLookupPatch patch{&kextRadeonX6000Framebuffer, kInitializeDmcubServices1Original,
                                                        kInitializeDmcubServices1Patched, 1};
         PANIC_COND(!patch.apply(patcher, slide, size), "X6000FB",
@@ -474,9 +476,9 @@ void X6000FB::processKext(KernelPatcher& patcher, size_t id, mach_vm_address_t s
     PANIC_COND(MachInfo::setKernelWriting(true, KernelPatcher::kernelWriteLock) != KERN_SUCCESS, "X6000FB",
                "Failed to enable kernel writing");
     orgAsicCapsTable->familyId = AMD_FAMILY_RAVEN;
-    orgAsicCapsTable->ddiCaps  = NRed::singleton().getAttributes().isRenoirE() ? ddiCapsRenoirE :
-                                 NRed::singleton().getAttributes().isRenoir()  ? ddiCapsRenoir :
-                                                                                 ddiCapsRaven;
+    orgAsicCapsTable->ddiCaps  = DeviceProfile::isRenoirE()      ? ddiCapsRenoirE :
+                                 DeviceProfile::isRenoirFamily() ? ddiCapsRenoir :
+                                                                   ddiCapsRaven;
     orgAsicCapsTable->deviceId = NRed::singleton().getDeviceID();
     orgAsicCapsTable->revision = NRed::singleton().getDevRevision();
     orgAsicCapsTable->extRevision =
@@ -582,7 +584,7 @@ IOReturn X6000FB::initialiseReservedVRAM(void* const self)
     CHECK(singleton().mapMemorySubRange(self, AmdReservedMemorySelector::Cursor4_2bpp, 0x1C0000, 0x40000, mapOptions));
     CHECK(
         singleton().mapMemorySubRange(self, AmdReservedMemorySelector::PPLIBReserved, 0x200000, 0x100000, mapOptions));
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (DeviceProfile::isRenoirFamily()) {
         CHECK(singleton().mapMemorySubRange(self, AmdReservedMemorySelector::DMCUBReserved, 0x300000, 0x100000,
                                             mapOptions));
         return singleton().mapMemorySubRange(self, AmdReservedMemorySelector::ReserveVRAM, 0, 0x400000, mapOptions);
@@ -859,7 +861,7 @@ IOReturn X6000FB::wrapGetDrrStatus(void*, const SInt32 otgInst, UInt32* const ou
     // Renoir (DCN 2.1): 4 OTG pipes, correct OTG_V_TOTAL_STATUS offset, and return kIOReturnSuccess (0)
     // instead of Apple's buggy unconditional 0xE0000001 return.
     if (otgInst < 0 || otgInst >= 4 || outDrrStatus == nullptr) { return kIOReturnError; }
-    const UInt32 vTotalStatusOff = NRed::singleton().getAttributes().isRenoir() ? 0x1B57U : 0x1B5AU;
+    const UInt32 vTotalStatusOff = DeviceProfile::isRenoirFamily() ? 0x1B57U : 0x1B5AU;
     const UInt32 regVal =
         NRed::singleton().readReg32(DCN_BASE_2 + vTotalStatusOff + (0x80U * static_cast<UInt32>(otgInst)));
     *outDrrStatus = (regVal >> 16) & 0x7FFFU;

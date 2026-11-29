@@ -20,6 +20,7 @@
 // You should have received a copy of the ChefKiss Open Knowledge License
 // along with this work.  If not, see https://git.chefkiss.dev/ChefKiss/OpenKnowledge/raw/branch/master/LICENSE-v1.md.
 
+#include <BootConfig.hpp>
 #include <DeviceProfile.hpp>
 #include <Headers/kern_util.hpp>
 #include <NRed.hpp>
@@ -109,16 +110,14 @@ void VDA::withdrawCapabilities(IORegistryEntry* const entry)
 
 void VDA::init()
 {
-    const bool noVda    = checkKernelArgument(kBootArgNoVDA);
-    const bool noHevc   = checkKernelArgument(kBootArgNoHEVC);
-    const bool noHevc10 = checkKernelArgument(kBootArgNoHEVC10);
+    const auto& cfg = BootConfig::current();
 
-    this->enabled             = !noVda;
-    this->hevcAllowed         = this->enabled && !noHevc;
-    this->hevc10Allowed       = this->hevcAllowed && !noHevc10;
-    this->vcn1DecodeRequested = this->enabled && checkKernelArgument("-NRedVCN1Decode");
-    this->vcn1HEVCRequested   = this->vcn1DecodeRequested && checkKernelArgument("-NRedVCN1HEVC");
-    this->vcn1HEVC10Requested = this->vcn1DecodeRequested && checkKernelArgument("-NRedVCN1HEVC10");
+    this->enabled             = cfg.vda;
+    this->hevcAllowed         = cfg.hevc;
+    this->hevc10Allowed       = cfg.hevc10;
+    this->vcn1DecodeRequested = cfg.vcn1Decode;
+    this->vcn1HEVCRequested   = cfg.vcn1Hevc;
+    this->vcn1HEVC10Requested = cfg.vcn1Hevc10;
 
     if (!this->enabled) {
         DBGLOG("VDA", "-NRedNoVDA active: all hardware video acceleration disabled (AVC + HEVC)");
@@ -156,8 +155,8 @@ void VDA::processPatcher()
                 this->hevc10Allowed = this->hevc10Allowed && this->hevcAllowed && this->vcn1HEVC10Requested;
                 nred.setProp32("NRedVCN1DecodeRequested", 1);
 
-                const bool avcEncodeArg  = checkKernelArgument("-NRedRaven2AVCEncodeTest");
-                const bool hevcEncodeArg = this->hevcAllowed && checkKernelArgument("-NRedRaven2HEVCEncodeTest");
+                const bool avcEncodeArg  = BootConfig::current().raven2AvcEncodeTest;
+                const bool hevcEncodeArg = this->hevcAllowed && BootConfig::current().raven2HevcEncodeTest;
                 if (nred.getDeviceID() == 0x15D8 && (avcEncodeArg || hevcEncodeArg)) {
                     const bool osBuildAvailable = osversion[0] != '\0';
                     const bool encodeBuildMatches =
@@ -166,7 +165,7 @@ void VDA::processPatcher()
                     if (encodeBuildMatches) {
                         nred.hwLateInit();
                         nred.setProp32("NRedRaven2DecodeStrapRevision", nred.getDevRevision());
-                        if (nred.getAttributes().isRaven2()) {
+                        if (DeviceProfile::isRaven2()) {
                             this->raven2AVCEncodeTest  = avcEncodeArg;
                             this->raven2HEVCEncodeTest = hevcEncodeArg;
                             nred.setProp32("NRedRaven2AVCEncodeTest", static_cast<UInt32>(this->raven2AVCEncodeTest));

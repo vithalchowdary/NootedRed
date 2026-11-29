@@ -4,6 +4,7 @@
 // IOAcceleratorFamily2 buffer pool and orphaned-mapping reuse, coalesced SDMA page-table writes, and the Metal and
 // OpenGL budgets. See docs/X5000-UnifiedMemory.md.
 
+#include <BootConfig.hpp>
 #include <DeviceProfile.hpp>
 #include <GLResourceBudgetPatch.hpp>
 #include <Headers/kern_api.hpp>
@@ -2282,7 +2283,7 @@ namespace
 
 void X5000Memory::init()
 {
-    enabledAtBoot = checkKernelArgument("-NRedUnifiedMemory");
+    enabledAtBoot = BootConfig::current().unifiedMemory;
     if (!enabledAtBoot) { return; }
     PE_parse_boot_argn("nred-uma-wired-mib", &requestedBudgetMiB, sizeof(requestedBudgetMiB));
     backingLock = IOSimpleLockAlloc();

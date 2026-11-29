@@ -38,6 +38,7 @@
 #include <PenguinWizardry/PatcherPlus.hpp>
 #include <X5000.hpp>
 #include <X5000Memory.hpp>
+#include <BootConfig.hpp>
 #include <DeviceProfile.hpp>
 #include <VCNBridge.hpp>
 #include <VDA.hpp>
@@ -332,7 +333,7 @@ void X5000::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_a
         // takes a range start and length instead, adding an argument and shifting the stack arguments.
         "__ZN26AMDRadeonX5000_AMDHWMemory21allocateNonContiguousEP16AMDMemoryElementyy28_eAMD_MEMORY_ALLOCATION_TYPEbby15_eOP_ORIGINATOR9_eOP_TYPE",
         slide, size));
-    this->allocatorTraceEnabled = checkKernelArgument("-NRedAllocTrace");
+    this->allocatorTraceEnabled = BootConfig::current().allocTrace;
 
     // Unified memory keeps the native VRAM allocator for the allocations that stay in the carve-out.
     if (!X5000Memory::managesX5000() && this->orgTotalFreeMemory != nullptr && this->orgAllocate != nullptr
@@ -474,7 +475,7 @@ void X5000::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_a
         }
 
         // TODO: wait, what is this doing again?
-        if (NRed::singleton().getAttributes().isRenoir()) {
+        if (DeviceProfile::isRenoirFamily()) {
             UInt32                                   findNonBpp64 = Dcn1NonBpp64SwModeMask1015;
             UInt32                                   replNonBpp64 = Dcn2NonBpp64SwModeMask1015;
             UInt32                                   findBpp64 = Dcn1NonBpp64SwModeMask1015 ^ Dcn1Bpp64SwModeMask1015;
@@ -505,7 +506,7 @@ void X5000::processKext(KernelPatcher& patcher, const size_t id, const mach_vm_a
             kStartHWEnginesPatched, kStartHWEnginesMask,     currentKernelVersion() >= MACOS_13 ? 2U : 1};
         PANIC_COND(!patch.apply(patcher, orgStartHWEngines, PAGE_SIZE), "X5000", "Failed to patch startHWEngines");
 
-        if (NRed::singleton().getAttributes().isRenoir()) {
+        if (DeviceProfile::isRenoirFamily()) {
             UInt32 findBpp64 = Dcn1Bpp64SwModeMask, replBpp64 = Dcn2Bpp64SwModeMask;
             UInt32 findNonBpp64 = Dcn1NonBpp64SwModeMask, replNonBpp64 = Dcn2NonBpp64SwModeMask;
             const PenguinWizardry::MaskedLookupPatch patches[] = {
@@ -567,8 +568,8 @@ void X5000::wrapSetupAndInitializeHWCapabilities(void* const self)
 
     seCount = 1;
     shCount = 1;
-    if (NRed::singleton().getAttributes().isRenoir()) { hwMaxCUs = 8; }
-    else if (NRed::singleton().getAttributes().isRaven2()) {
+    if (DeviceProfile::isRenoirFamily()) { hwMaxCUs = 8; }
+    else if (DeviceProfile::isRaven2()) {
         hwMaxCUs = 3;
     }
     else {
@@ -606,7 +607,7 @@ void X5000::initializeFamilyType(void* const self) { singleton().familyTypeField
 
 void* X5000::allocateAMDHWDisplay(void* const)
 {
-    if (NRed::singleton().getAttributes().isRenoir()) {
+    if (DeviceProfile::isRenoirFamily()) {
         return AMDRadeonX5000_AMDGFX9DCN2Display::gRTMetaClass.alloc();
     }
     return AMDRadeonX5000_AMDGFX9DCN1Display::gRTMetaClass.alloc();
@@ -775,11 +776,11 @@ UInt32 X5000::wrapHwlConvertChipFamily(void* const self, const UInt32 family, co
         auto& settings          = singleton().chipSettingsField(self);
         settings.isArcticIsland = 1;
         settings.isRaven        = 1;
-        if (NRed::singleton().getAttributes().isRenoir()) {
+        if (DeviceProfile::isRenoirFamily()) {
             settings.htileAlignFix = 1;
             settings.applyAliasFix = 1;
         }
-        else if (!NRed::singleton().getAttributes().isRaven2()) {
+        else if (!DeviceProfile::isRaven2()) {
             settings.depthPipeXorDisable = 1;
         }
         settings.isDcn1           = 1;    // what to do about this?

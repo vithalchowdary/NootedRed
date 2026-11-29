@@ -1,3 +1,4 @@
+#include <BootConfig.hpp>
 #include <DeviceProfile.hpp>
 #include <Headers/kern_api.hpp>
 #include <Headers/kern_util.hpp>
@@ -24,9 +25,6 @@ static VP9UserPatch moduleInstance;
 
 namespace
 {
-
-    constexpr const char* kBootArgNoVDA = "-NRedNoVDA";
-    constexpr const char* kBootArgNoVP9 = "-NRedNoVP9";
 
     struct SharedRegionCheckArgs
     {
@@ -350,7 +348,7 @@ void VP9UserPatch::init()
     const auto major = currentKernelVersion().major();
     darwinMajor      = static_cast<UInt32>(major);
 
-    if (checkKernelArgument(kBootArgNoVDA) || checkKernelArgument(kBootArgNoVP9)) {
+    if (!BootConfig::current().vp9) {
         this->enabled = false;
         DBGLOG("VP9", "VP9 hardware decode disabled by boot argument");
         return;

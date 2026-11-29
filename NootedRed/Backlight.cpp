@@ -34,6 +34,7 @@
 #include <IOKit/graphics/IOFramebuffer.h>
 #include <IOKit/graphics/IOGraphicsTypes.h>
 #include <Kexts.hpp>
+#include <BootConfig.hpp>
 #include <NRed.hpp>
 #include <PenguinWizardry/KernelVersion.hpp>
 #include <PenguinWizardry/PatcherPlus.hpp>
@@ -91,7 +92,7 @@ void Backlight::init()
     PE_parse_boot_argn("AMDBacklight", &bkltArg, sizeof(bkltArg));
     if (!bkltArg) { return; }
 
-    if (checkKernelArgument("-NRedOLED")) { this->supportsAUX = true; }
+    if (BootConfig::current().oled) { this->supportsAUX = true; }
 
     lilu.onKextLoadForce(&kextAppleBacklight);
     lilu.onKextLoadForce(&kextAppleMCCSControl);
